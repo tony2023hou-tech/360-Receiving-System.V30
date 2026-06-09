@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>優品360 倉儲收貨自助驗證系統</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- QRCode Generator -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- SheetJS (Excel 解析庫) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    
+    <style>
+        body { -webkit-tap-highlight-color: transparent; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .clickable-zone:hover { border-color: #ef4444; background-color: #fef2f2; }
+        .slide-up { animation: slideUp 0.3s ease-out forwards; }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans flex flex-col relative">
+
+    <!-- 全域通知容器 -->
+    <div id="toast-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 flex flex-col gap-2 w-full max-w-sm px-4 pointer-events-none"></div>
+
+    <!-- 本地檔案執行警告 (防呆設計) -->
+    <div id="local-file-warning" class="hidden bg-red-600 text-white text-center py-3 px-4 font-bold text-sm shadow-md z-40 relative">
+        <i class="fa-solid fa-triangle-exclamation text-yellow-300 text-lg mr-2"></i>
+        警告：您目前直接在電腦本地開啟檔案 (file://)。請使用您發佈的 tiiny 或 github 網址開啟，司機才能順利掃描！
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 管理端畫面 (寫字樓用) -->
+    <!-- ========================================== -->
+    <div id="admin-view" class="flex-grow flex flex-col">
+        <header class="bg-slate-800 text-white shadow-md py-4 px-6">
+            <div class="max-w-5xl mx-auto flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="bg-white text-slate-800 w-10 h-10 rounded-full flex items-center justify-center text-xl shadow-inner">
+                        <i class="fa-solid fa-shield-halved"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-black tracking-wide">優品360 收貨管理</h1>
+                        <p class="text-xs text-emerald-400 font-bold mt-0.5"><i class="fa-solid fa-check-double"></i> 雙核心智慧防阻擋版</p>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main class="flex-grow max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-6">
+            <!-- 數據看板 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-2xl"><i class="fa-solid fa-boxes-stacked"></i></div>
+                    <div>
+                        <p class="text-xs font-bold text-slate-500 mb-0.5">當日預約 PO 總數</p>
+                        <div class="flex items-baseline gap-1.5"><span id="stat-total-pos" class="text-3xl font-black text-slate-800">0</span><span class="text-xs font-bold text-slate-400">筆</span></div>
+                    </div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center text-2xl"><i class="fa-regular fa-sun"></i></div>
+                    <div>
+                        <p class="text-xs font-bold text-slate-500 mb-0.5">上午預約 PO 數 (12:00或之前)</p>
+                        <div class="flex items-baseline gap-1.5"><span id="stat-am-pos" class="text-3xl font-black text-slate-800">0</span><span class="text-xs font-bold text-slate-400">筆</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- 左側：上載與操作區 -->
+                <div class="lg:col-span-2 space-y-6">
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row gap-6">
+                        <div class="flex-1">
+                            <h3 class="text-sm font-black text-slate-800 mb-3">1. 上載今日 Excel</h3>
+                            <label for="file-input" id="drop-zone" class="clickable-zone border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer bg-slate-50 transition-all h-[140px] flex flex-col justify-center items-center block w-full">
+                                <input type="file" id="file-input" accept=".csv, .xlsx, .xls" class="hidden">
+                                <i class="fa-solid fa-file-arrow-up text-3xl text-red-500 mb-2"></i>
+                                <p class="text-xs font-bold text-slate-700">點擊選擇檔案 或 拖曳至此</p>
+                            </label>
+                        </div>
+                        <div class="flex-1 flex flex-col">
+                            <h3 class="text-sm font-black text-slate-800 mb-3">2. 設定授權碼</h3>
+                            <div class="grid grid-cols-2 gap-3 mb-4">
+                                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200"><label class="block text-[10px] font-bold text-slate-500 mb-1">上午碼</label><input type="text" id="admin-am-code" value="A123" maxlength="4" class="w-full bg-white px-2 py-1.5 border border-slate-300 rounded text-center font-mono font-bold"></div>
+                                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200"><label class="block text-[10px] font-bold text-slate-500 mb-1">下午碼</label><input type="text" id="admin-pm-code" value="P456" maxlength="4" class="w-full bg-white px-2 py-1.5 border border-slate-300 rounded text-center font-mono font-bold"></div>
+                            </div>
+                            <button id="btn-save-cloud" class="w-full mt-auto bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 rounded-xl text-sm transition-all shadow-md active:scale-95">
+                                <i class="fa-solid fa-cloud-arrow-up"></i> 智慧儲存至雲端
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 預約總覽表 -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                        <div class="flex justify-between items-start sm:items-center mb-4 flex-col sm:flex-row gap-3 sm:gap-0">
+                            <div>
+                                <h3 class="text-base font-black text-slate-800">今日預約總覽表</h3>
+                                <p id="upload-file-info" class="text-xs text-slate-500 font-medium mt-1 hidden">
+                                    <i class="fa-solid fa-file-excel text-emerald-500 mr-1"></i> 上載檔案：<span id="upload-file-name" class="font-bold text-slate-700"></span>
+                                </p>
+                            </div>
+                            <button onclick="exportPOTableToExcel()" class="bg-emerald-50 text-emerald-700 px-4 py-2 rounded-xl text-xs font-bold border border-emerald-200 shrink-0">匯出 Excel</button>
+                        </div>
+                        <div class="flex gap-2 mb-4">
+                            <button onclick="filterTable('all')" class="bg-red-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold filter-btn" id="btn-filter-all">全部</button>
+                            <button onclick="filterTable('am')" class="bg-slate-100 text-slate-600 px-4 py-1.5 rounded-lg text-xs font-bold filter-btn" id="btn-filter-am">上午</button>
+                            <button onclick="filterTable('pm')" class="bg-slate-100 text-slate-600 px-4 py-1.5 rounded-lg text-xs font-bold filter-btn" id="btn-filter-pm">下午</button>
+                        </div>
+                        <div class="overflow-x-auto rounded-xl border border-slate-200 max-h-[300px]">
+                            <table class="min-w-full text-xs text-left">
+                                <thead class="bg-slate-50 text-slate-600 font-bold sticky top-0 border-b shadow-sm">
+                                    <tr>
+                                        <th class="px-4 py-3">PO No</th>
+                                        <th class="px-4 py-3">預約時間</th>
+                                        <th class="px-4 py-3">貨板數</th>
+                                        <th class="px-4 py-3">供應商編號</th>
+                                        <th class="px-4 py-3">預約日期</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="po-table-body" class="divide-y divide-slate-100 bg-white">
+                                    <tr><td colspan="5" class="px-4 py-10 text-center text-slate-400">尚未載入資料，請上傳 Excel</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右側：二維碼與系統綁定區 -->
+                <div class="lg:col-span-1 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col items-center justify-start relative">
+                    <h3 class="text-sm font-bold text-slate-500 mb-6 text-center w-full pb-2 border-b border-slate-100">
+                        <i class="fa-solid fa-qrcode text-slate-400 mr-1"></i> 司機停車場專用
+                    </h3>
+                    
+                    <div class="bg-white p-3 rounded-xl border-2 border-slate-200 shadow-sm relative w-full flex justify-center min-h-[170px] items-center">
+                        <div id="qrcode">
+                            <div class="text-center text-slate-400 text-xs font-bold px-2 py-4 border-2 border-dashed border-slate-200 rounded-lg">
+                                請先上載資料並點擊<br>「儲存至雲端」<br>即可生成永久二維碼
+                            </div>
+                        </div>
+                    </div>
+
+                    <button id="btn-print" onclick="printQRCode()" class="mt-6 w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-xl text-sm transition shadow-md flex items-center justify-center gap-2 hidden">
+                        <i class="fa-solid fa-print"></i> 列印實體二維碼
+                    </button>
+
+                    <!-- 魔法雲端綁定碼區域 -->
+                    <div class="mt-6 w-full bg-indigo-50 rounded-xl p-4 border border-indigo-100">
+                        <div class="text-[10px] font-bold text-indigo-500 mb-2 flex items-center gap-1">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i> 自動生成的雲端代碼
+                        </div>
+                        <div class="flex gap-2">
+                            <input type="text" id="admin-cloud-id" placeholder="首次儲存後自動產生" class="flex-grow bg-white border border-indigo-200 text-xs px-2 py-2 rounded-lg font-mono text-center focus:outline-none" readonly>
+                            <button onclick="restoreCloudId()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shadow-sm">換電腦還原</button>
+                        </div>
+                        <p class="text-[9px] text-indigo-400 mt-2 leading-relaxed font-medium">
+                            若您更換電腦，只需在此貼上舊代碼並點擊「還原」，停車場的 QR Code 即可繼續使用！
+                        </p>
+                    </div>
+                    
+                    <!-- 測試預覽 -->
+                    <div class="mt-auto pt-6 w-full text-center">
+                        <button onclick="switchMode('driver')" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-mobile-screen"></i> 預覽手機驗證畫面
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 司機端畫面 (手機掃描後顯示) -->
+    <!-- ========================================== -->
+    <div id="driver-view" class="flex-grow flex-col bg-slate-900 max-w-md mx-auto w-full shadow-2xl relative overflow-hidden hidden min-h-screen">
+        <div class="bg-red-600 text-white px-5 py-4 flex items-center justify-between shadow-md relative z-10">
+            <div class="flex items-center gap-3">
+                <div class="bg-white text-red-600 w-8 h-8 rounded-full flex items-center justify-center text-sm shadow-sm">
+                    <i class="fa-solid fa-truck-fast"></i>
+                </div>
+                <div>
+                    <h1 class="font-black text-sm tracking-wide leading-tight">優品360 收貨登記</h1>
+                    <p class="text-[10px] text-red-200 font-medium">自助取籌驗證系統</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-5 flex-grow flex flex-col relative z-10 overflow-y-auto pb-20 mt-4">
+            
+            <div id="driver-step-input" class="bg-white rounded-3xl shadow-md border border-slate-200 p-6 flex flex-col gap-6 slide-up">
+                <div class="text-center space-y-2">
+                    <h2 class="text-xl font-black text-slate-800">輸入預約 PO 單號</h2>
+                    <p class="text-xs font-bold text-slate-400">請輸入送貨單上的完整編號</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div class="relative">
+                        <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                            <i class="fa-solid fa-magnifying-glass text-slate-300"></i>
+                        </div>
+                        <input type="text" id="driver-po-input" placeholder="例: EPO26000123" 
+                               class="w-full pl-10 pr-4 py-4 bg-slate-50 border-2 border-slate-200 rounded-2xl text-center text-xl font-mono font-bold text-slate-800 uppercase tracking-wider focus:outline-none focus:border-red-500 focus:bg-white transition-all shadow-inner"
+                               onkeypress="if(event.key === 'Enter') handleVerification()">
+                    </div>
+                    
+                    <button id="btn-verify" onclick="handleVerification()" class="w-full bg-red-600 text-white font-black py-4 rounded-2xl text-base shadow-lg shadow-red-600/30 active:scale-95 transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-check-to-slot text-xl"></i> 確認並驗證
+                    </button>
+                </div>
+
+                <div class="mt-4 flex justify-center opacity-60 pointer-events-none">
+                    <div class="text-center border-t border-slate-100 pt-4 w-full">
+                        <span class="text-lg font-black text-slate-800 tracking-wider">WILSON</span><br>
+                        <span class="text-[9px] font-bold text-slate-500 tracking-widest">LOGISTICS LTD.</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 驗證結果介面 -->
+            <div id="driver-step-result" class="hidden flex-col gap-5 slide-up mt-2">
+                <div id="result-card" class="bg-white rounded-3xl shadow-lg border-2 p-6 text-center flex flex-col items-center gap-4">
+                    <div id="result-icon-container" class="w-20 h-20 rounded-full flex items-center justify-center text-4xl shadow-inner mb-2">
+                        <i id="result-icon" class="fa-solid"></i>
+                    </div>
+                    <h2 id="result-title" class="text-2xl font-black">標題</h2>
+                    <div id="result-message-box" class="bg-slate-50 rounded-xl p-4 w-full border text-left">
+                        <p id="result-message" class="text-sm font-bold leading-relaxed">訊息內容</p>
+                    </div>
+
+                    <div id="auth-code-container" class="hidden w-full bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-400 rounded-2xl p-5 relative overflow-hidden mt-2">
+                        <div class="absolute -right-4 -bottom-4 text-emerald-200/40 text-7xl"><i class="fa-solid fa-key"></i></div>
+                        <span class="text-xs font-bold text-emerald-700 block mb-1 relative z-10">您的排隊機授權碼</span>
+                        <div id="auth-code-display" class="text-5xl font-black text-slate-900 font-mono tracking-widest relative z-10 py-2"></div>
+                        <span class="text-[10px] text-slate-500 font-medium relative z-10">請在現場取籌機輸入此密碼</span>
+                    </div>
+
+                    <div id="po-summary" class="hidden w-full text-left text-xs text-slate-500 font-medium mt-2 px-2 space-y-1">
+                        <div>單號：<span id="summary-po" class="font-mono font-bold text-slate-800"></span></div>
+                        <div>預約：<span id="summary-time" class="font-bold text-slate-800"></span></div>
+                    </div>
+                </div>
+                <button onclick="resetDriverView()" class="w-full bg-slate-700 text-white font-bold py-4 rounded-2xl text-sm active:scale-95 transition-transform shadow-md">返回重新輸入</button>
+            </div>
+        </div>
+        
+        <button onclick="switchMode('admin')" class="absolute bottom-4 right-4 bg-slate-700 text-white w-10 h-10 rounded-full shadow-lg flex items-center justify-center text-sm z-50 transition-transform active:scale-90">
+            <i class="fa-solid fa-gear"></i>
+        </button>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 基礎通訊與魔法雲端邏輯腳本區 (雙核心防阻擋) -->
+    <!-- ========================================== -->
+    <script>
+        // 偵測是否在本地端錯誤開啟
+        if (window.location.protocol === 'file:') {
+            document.getElementById('local-file-warning').classList.remove('hidden');
+        }
+
+        // --- 1. 系統變數初始化 ---
+        window.globalData = { pos: [], amCode: "A123", pmCode: "P456", uploadDatePrefix: "", uploadFileName: "" };
+        window.activeFilter = 'all';
+        window.cloudId = localStorage.getItem('yp360_magic_bucket') || "";
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.cloudId) {
+                document.getElementById('admin-cloud-id').value = window.cloudId;
+                window.initQRCode(); 
+            }
+        });
+
+        // --- 2. 雙核心智慧雲端系統 (保證突破防火牆) ---
+        // 負責自動選擇最佳雲端，如果被擋就切換另一個
+        window.smartSave = async function(data, existingId) {
+            let id = existingId || '';
+            
+            // 引擎 1: JSONBlob (標準大容量，高穩定)
+            if (!id || id.startsWith('jb_')) {
+                try {
+                    let pureId = id ? id.replace('jb_', '') : null;
+                    let url = pureId ? 'https://jsonblob.com/api/jsonBlob/' + pureId : 'https://jsonblob.com/api/jsonBlob';
+                    let method = pureId ? 'PUT' : 'POST';
+                    let res = await fetch(url, {
+                        method: method, 
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        body: JSON.stringify(data)
+                    });
+                    if (!res.ok) throw new Error("JSONBlob Failed");
+                    if (!pureId) pureId = res.headers.get('Location').split('/').pop();
+                    return 'jb_' + pureId;
+                } catch (e) {
+                    console.warn("主引擎被阻擋，自動切換至備用通道...");
+                    id = ''; // 強制降級使用引擎2
+                }
+            }
+
+            // 引擎 2: Dweet (物聯網專用，免註冊、極難被阻擋)
+            let dweetId = (id && id.startsWith('dw_')) ? id.replace('dw_', '') : 'yp360_' + Math.random().toString(36).substr(2, 9);
+            // 將資料壓縮打包，確保符合通道大小
+            let compactData = {
+                a: data.amCode, p: data.pmCode,
+                d: data.pos.map(i => [i.poNo||'', i.timeVal||'', i.pallets||'', i.supplier||'', i.reqDate||''])
+            };
+            
+            let res = await fetch('https://dweet.io/dweet/for/' + dweetId, {
+                method: 'POST', 
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(compactData)
+            });
+            
+            if (!res.ok) throw new Error("所有雲端通道皆被防火牆封鎖，請聯絡 IT 放行 dweet.io");
+            return 'dw_' + dweetId;
+        };
+
+        // 智慧讀取功能
+        window.smartLoad = async function(id) {
+            if (id.startsWith('jb_')) {
+                // 讀取引擎 1
+                let res = await fetch('https://jsonblob.com/api/jsonBlob/' + id.replace('jb_', ''));
+                if (!res.ok) throw new Error("無法讀取名單，請寫字樓重新點擊儲存");
+                return await res.json();
+            } else if (id.startsWith('dw_')) {
+                // 讀取引擎 2 (並將壓縮資料解開)
+                let res = await fetch('https://dweet.io/get/latest/dweet/for/' + id.replace('dw_', ''));
+                if (!res.ok) throw new Error("無法連線至雲端通道");
+                let json = await res.json();
+                if (json.this !== "succeeded") throw new Error("今日尚未建立名單");
+                
+                let compact = json.with[0].content;
+                return {
+                    amCode: compact.a, pmCode: compact.p,
+                    pos: (compact.d || []).map(arr => ({ poNo: arr[0], timeVal: arr[1], pallets: arr[2], supplier: arr[3], reqDate: arr[4] }))
+                };
+            }
+            throw new Error("無效的雲端代碼");
+        };
+
+        // --- 3. 格式化與精準解析工具 ---
+        window.formatTimeVal = function(val) {
+            if (!val) return '';
+            if (val.includes(':')) return val; 
+            let clean = val.replace(/\D/g, '');
+            if (clean.length === 3 || clean.length === 4) return clean.slice(0, -2).padStart(2, '0') + ":" + clean.slice(-2);
+            if (clean.length <= 2 && clean.length > 0) return clean.padStart(2, '0') + ":00";
+            return val;
+        };
+
+        window.formatDateVal = function(val) {
+            if (!val) return '';
+            let parts = val.split(/[-/]/);
+            if (parts.length === 3) {
+                let y = parts[0].length === 4 ? parts[0] : (parts[2].length === 4 ? parts[2] : parts[0]);
+                let m = parts[1].padStart(2, '0');
+                let d = (y === parts[0]) ? parts[2].padStart(2, '0') : parts[0].padStart(2, '0');
+                return `${y}/${m}/${d}`;
+            }
+            return val;
+        };
+
+        window.getPoHour = function(timeVal) {
+            if (!timeVal) return NaN;
+            const str = String(timeVal).trim();
+            const match = str.match(/(\d+)/);
+            if (!match) return NaN;
+            let hour = parseInt(match[1], 10);
+            if (hour > 24) hour = Math.floor(hour / 100);
+            return hour;
+        };
+
+        // --- 4. UI 互動工具 ---
+        window.showToast = function(m, t) {
+            const container = document.getElementById('toast-container');
+            const div = document.createElement('div');
+            const color = t === 'error' ? 'bg-red-600' : (t === 'success' ? 'bg-emerald-600' : 'bg-slate-800');
+            div.className = `${color} text-white px-4 py-3 rounded-lg shadow-xl text-sm font-bold transition-all transform translate-y-0 opacity-100 mt-2 flex items-center gap-2`;
+            div.innerHTML = t === 'error' ? `<i class="fa-solid fa-triangle-exclamation"></i> ${m}` : `<i class="fa-solid fa-circle-check"></i> ${m}`;
+            container.appendChild(div);
+            setTimeout(() => { div.style.opacity = '0'; div.style.transform = 'translateY(-10px)'; setTimeout(() => div.remove(), 300); }, 3500);
+        };
+
+        window.switchMode = function(mode) {
+            const adminView = document.getElementById('admin-view');
+            const driverView = document.getElementById('driver-view');
+            if (mode === 'driver') {
+                adminView.classList.add('hidden'); adminView.classList.remove('flex');
+                driverView.classList.remove('hidden'); driverView.classList.add('flex');
+                document.body.classList.remove('bg-slate-100'); document.body.classList.add('bg-slate-900');
+            } else {
+                adminView.classList.remove('hidden'); adminView.classList.add('flex');
+                driverView.classList.add('hidden'); driverView.classList.remove('flex');
+                document.body.classList.add('bg-slate-100'); document.body.classList.remove('bg-slate-900');
+            }
+        };
+
+        window.restoreCloudId = function() {
+            const inputEl = document.getElementById('admin-cloud-id');
+            if (inputEl.hasAttribute('readonly')) {
+                inputEl.removeAttribute('readonly');
+                inputEl.value = '';
+                inputEl.focus();
+                window.showToast("請在下方貼上舊的綁定碼，再按一次還原", "success");
+            } else {
+                const newId = inputEl.value.trim();
+                if (newId) {
+                    window.cloudId = newId;
+                    localStorage.setItem('yp360_magic_bucket', newId);
+                    window.initQRCode();
+                    inputEl.setAttribute('readonly', 'true');
+                    window.showToast("還原成功！已重新連接舊的 QR Code", "success");
+                } else {
+                    window.showToast("綁定碼不能為空", "error");
+                }
+            }
+        };
+
+        // --- 5. 二維碼產生邏輯 ---
+        window.initQRCode = function() {
+            const qrContainer = document.getElementById('qrcode');
+            if(qrContainer && typeof QRCode !== 'undefined' && window.cloudId) {
+                qrContainer.innerHTML = '';
+                let baseUrl = window.location.href.split('?')[0];
+                const driverUrl = baseUrl + '?mode=driver&db=' + window.cloudId;
+                
+                new QRCode(qrContainer, { text: driverUrl, width: 160, height: 160, colorDark : "#1e293b", colorLight : "#ffffff", correctLevel : QRCode.CorrectLevel.L });
+                document.getElementById('btn-print').classList.remove('hidden');
+                document.getElementById('admin-cloud-id').setAttribute('readonly', 'true');
+            }
+        };
+
+        window.printQRCode = function() {
+            if(!window.cloudId) return;
+            const qrDiv = document.getElementById('qrcode');
+            const qrWindow = window.open('', '_blank');
+            qrWindow.document.write(`
+                <html><head><title>列印二維碼</title><style>
+                    body { font-family: sans-serif; text-align: center; padding: 40px; }
+                    .box { border: 5px solid #dc2626; padding: 40px; display: inline-block; border-radius: 20px;}
+                    h1 { color: #dc2626; font-size: 32px; font-weight: 900;}
+                    p { font-size: 22px; font-weight: bold; margin-bottom: 30px;}
+                    img { margin: 0 auto; width: 350px; height: 350px; display: block;}
+                    .footer { font-size: 20px; font-weight: bold; margin-top: 30px;}
+                </style></head><body onload="window.print()">
+                    <div class="box">
+                        <h1>優品360 司機交貨登記</h1>
+                        <p>請掃描下方二維碼，輸入 PO 單號<br>獲取排隊機密碼。</p>
+                        ${qrDiv.innerHTML}
+                        <div class="footer">系統全自動核對，無需等候人員。</div>
+                    </div>
+                </body></html>
+            `);
+            qrWindow.document.close();
+        };
+
+        // --- 6. Excel 拖拉與解析邏輯 ---
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+
+        if(dropZone) {
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, (e) => { e.preventDefault(); e.stopPropagation(); }, false);
+            });
+            dropZone.addEventListener('dragover', () => { dropZone.classList.add('border-red-500', 'bg-red-50'); dropZone.classList.remove('border-slate-300', 'bg-slate-50'); });
+            dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('border-red-500', 'bg-red-50'); dropZone.classList.add('border-slate-300', 'bg-slate-50'); });
+            dropZone.addEventListener('drop', (e) => {
+                dropZone.classList.remove('border-red-500', 'bg-red-50'); dropZone.classList.add('border-slate-300', 'bg-slate-50');
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    fileInput.files = e.dataTransfer.files; window.handleFile(e.dataTransfer.files[0]);
+                }
+            });
+            fileInput.addEventListener('change', (e) => { 
+                if (e.target.files && e.target.files.length > 0) window.handleFile(e.target.files[0]); 
+            });
+        }
+
+        window.handleFile = function(file) {
+            const fileName = file.name;
+            const match = fileName.match(/^(\d+)/);
+            window.globalData.uploadDatePrefix = match ? match[1] : "";
+            window.globalData.uploadFileName = fileName;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const workbook = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
+                    const csvText = XLSX.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]]);
+                    const lines = csvText.split(/\r?\n/).filter(l => l.trim());
+                    const headers = lines[0].split(',');
+                    const poI = headers.findIndex(h => h.trim() === 'PO No');
+                    const timeI = headers.findIndex(h => h.trim() === '時間');
+                    const pI = headers.findIndex(h => h.trim() === '貨板數量' || h.trim() === '貨板數');
+                    const sI = headers.findIndex(h => h.trim() === '供應商編號');
+                    const dI = headers.findIndex(h => h.trim() === '預計到貨日' || h.trim() === '預約日期');
+
+                    window.globalData.pos = lines.slice(1).map(l => {
+                        const row = l.split(',');
+                        return { poNo: row[poI]?.trim(), timeVal: row[timeI]?.trim(), pallets: row[pI]?.trim(), supplier: row[sI]?.trim(), reqDate: row[dI]?.trim() };
+                    }).filter(item => item.poNo && item.timeVal); 
+
+                    window.renderTable(window.activeFilter);
+                    document.getElementById('stat-total-pos').innerText = window.globalData.pos.length;
+                    
+                    const fileInfoEl = document.getElementById('upload-file-info');
+                    const fileNameEl = document.getElementById('upload-file-name');
+                    if (fileInfoEl && fileNameEl) {
+                        fileInfoEl.classList.remove('hidden'); fileNameEl.innerText = window.globalData.uploadFileName;
+                    }
+                    window.showToast("檔案解析完成！請點擊『儲存至雲端』", "success");
+                } catch(err) { window.showToast("Excel 格式錯誤，請確認檔案", "error"); }
+            };
+            reader.readAsArrayBuffer(file);
+        };
+
+        window.renderTable = function(filter) {
+            window.activeFilter = filter || window.activeFilter;
+            const tbody = document.getElementById('po-table-body');
+            let data = window.globalData.pos;
+            
+            document.querySelectorAll('.filter-btn').forEach(b => { b.classList.remove('bg-red-600', 'text-white'); b.classList.add('bg-slate-100', 'text-slate-600'); });
+            const btn = document.getElementById('btn-filter-' + window.activeFilter);
+            if(btn) { btn.classList.remove('bg-slate-100', 'text-slate-600'); btn.classList.add('bg-red-600', 'text-white'); }
+
+            if (window.activeFilter === 'am') data = data.filter(i => { let h = window.getPoHour(i.timeVal); return isNaN(h) || h <= 12; });
+            if (window.activeFilter === 'pm') data = data.filter(i => { let h = window.getPoHour(i.timeVal); return !isNaN(h) && h > 12; });
+            
+            if (data.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-10 text-center text-slate-400">無符合條件的資料</td></tr>`;
+            } else {
+                tbody.innerHTML = data.map(item => `
+                    <tr class="hover:bg-slate-50 border-b border-slate-50 last:border-0">
+                        <td class="px-4 py-3 font-mono font-bold">${item.poNo || '-'}</td>
+                        <td class="px-4 py-3">${window.formatTimeVal(item.timeVal) || '-'}</td>
+                        <td class="px-4 py-3">${item.pallets || '-'}</td>
+                        <td class="px-4 py-3">${item.supplier || '-'}</td>
+                        <td class="px-4 py-3">${window.formatDateVal(item.reqDate) || '-'}</td>
+                    </tr>
+                `).join('');
+            }
+            document.getElementById('stat-am-pos').innerText = window.globalData.pos.filter(i => { let h = window.getPoHour(i.timeVal); return isNaN(h) || h <= 12; }).length;
+        };
+
+        window.filterTable = function(f) { window.renderTable(f); };
+        
+        window.exportPOTableToExcel = function() {
+            if(window.globalData.pos.length === 0) { window.showToast("無資料可匯出", "error"); return; }
+            let data = window.globalData.pos;
+            if (window.activeFilter === 'am') data = data.filter(i => { let h = window.getPoHour(i.timeVal); return isNaN(h) || h <= 12; });
+            if (window.activeFilter === 'pm') data = data.filter(i => { let h = window.getPoHour(i.timeVal); return !isNaN(h) && h > 12; });
+
+            const exportData = data.map(item => ({
+                "PO No": item.poNo || '', "預約時間": window.formatTimeVal(item.timeVal), "貨板數": item.pallets || '',
+                "供應商編號": item.supplier || '', "預約日期": window.formatDateVal(item.reqDate)
+            }));
+            const ws = XLSX.utils.json_to_sheet(exportData);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "預約總覽");
+            
+            let prefix = window.globalData.uploadDatePrefix ? window.globalData.uploadDatePrefix + "_" : "";
+            XLSX.writeFile(wb, `${prefix}優品360_預約總覽.xlsx`);
+            window.showToast("成功匯出 Excel！", "success");
+        };
+
+        // --- 7. 綁定按鈕：呼叫雙核心智慧儲存 ---
+        document.getElementById('btn-save-cloud').addEventListener('click', async () => {
+            const btn = document.getElementById('btn-save-cloud');
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 同步處理中...'; 
+            btn.disabled = true;
+
+            try {
+                window.globalData.amCode = document.getElementById('admin-am-code').value;
+                window.globalData.pmCode = document.getElementById('admin-pm-code').value;
+
+                // 呼叫智慧儲存
+                window.cloudId = await window.smartSave(window.globalData, window.cloudId);
+                
+                localStorage.setItem('yp360_magic_bucket', window.cloudId);
+                document.getElementById('admin-cloud-id').value = window.cloudId;
+                window.initQRCode();
+                
+                window.showToast("資料已成功部署至雲端！", "success");
+            } catch (err) { 
+                console.error(err);
+                window.showToast(err.message, "error");
+            } finally { 
+                btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> 智慧儲存至雲端'; 
+                btn.disabled = false; 
+            }
+        });
+
+        // --- 8. 司機端驗證邏輯 ---
+        window.showDriverResult = function(type, title, message, po = '', time = '', code = '') {
+            document.getElementById('driver-step-input').classList.add('hidden');
+            const resView = document.getElementById('driver-step-result');
+            resView.classList.remove('hidden'); resView.classList.add('flex');
+
+            const card = document.getElementById('result-card');
+            const iconCon = document.getElementById('result-icon-container');
+            const icon = document.getElementById('result-icon');
+            const titleEl = document.getElementById('result-title');
+            const msgBox = document.getElementById('result-message-box');
+            
+            titleEl.innerText = title; 
+            document.getElementById('result-message').innerHTML = message;
+            document.getElementById('auth-code-container').classList.add('hidden');
+            document.getElementById('po-summary').classList.add('hidden');
+
+            if (type === 'success') {
+                card.className = "bg-white rounded-3xl shadow-lg border-2 border-emerald-400 p-6 text-center flex flex-col items-center gap-4";
+                iconCon.className = "w-20 h-20 rounded-full flex items-center justify-center text-4xl shadow-inner mb-2 bg-emerald-100 text-emerald-600 animate-bounce";
+                icon.className = "fa-solid fa-circle-check"; titleEl.className = "text-2xl font-black text-emerald-600";
+                msgBox.className = "bg-white w-full text-center";
+                
+                document.getElementById('auth-code-display').innerText = code;
+                document.getElementById('auth-code-container').classList.remove('hidden');
+                if(po) { document.getElementById('summary-po').innerText = po; document.getElementById('summary-time').innerText = time; document.getElementById('po-summary').classList.remove('hidden'); }
+            } else if (type === 'warning') {
+                card.className = "bg-red-50/30 rounded-3xl shadow-lg border-2 border-red-400 p-6 text-center flex flex-col items-center gap-4";
+                iconCon.className = "w-20 h-20 rounded-full flex items-center justify-center text-4xl shadow-inner mb-2 bg-red-100 text-red-600";
+                icon.className = "fa-solid fa-clock-rotate-left"; titleEl.className = "text-2xl font-black text-red-600";
+                msgBox.className = "bg-white rounded-xl p-4 w-full border border-red-200 text-left shadow-sm";
+                if(po) { document.getElementById('summary-po').innerText = po; document.getElementById('summary-time').innerText = time; document.getElementById('po-summary').classList.remove('hidden'); }
+            } else {
+                card.className = "bg-white rounded-3xl shadow-lg border-2 border-slate-300 p-6 text-center flex flex-col items-center gap-4";
+                iconCon.className = "w-20 h-20 rounded-full flex items-center justify-center text-4xl shadow-inner mb-2 bg-slate-100 text-slate-500";
+                icon.className = "fa-solid fa-circle-question"; titleEl.className = "text-2xl font-black text-slate-700";
+                msgBox.className = "bg-slate-50 rounded-xl p-4 w-full border border-slate-200 text-left";
+            }
+        };
+
+        window.resetDriverView = function() {
+            document.getElementById('driver-po-input').value = '';
+            document.getElementById('driver-step-result').classList.add('hidden'); document.getElementById('driver-step-result').classList.remove('flex');
+            document.getElementById('driver-step-input').classList.remove('hidden');
+        };
+
+        window.handleVerification = async function() {
+            const rawPO = document.getElementById('driver-po-input').value.trim();
+            if(!rawPO) { window.showToast("請輸入 PO 單號", "error"); return; }
+            const searchPO = rawPO.replace(/[^a-zA-Z0-9]/g, '').toUpperCase(); 
+
+            // 從網址列抓取寫字樓的專屬雲端 ID
+            const urlParams = new URLSearchParams(window.location.search);
+            const dbId = urlParams.get('db');
+
+            const btnVerify = document.getElementById('btn-verify');
+            const origHtml = btnVerify.innerHTML;
+            btnVerify.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xl"></i> 雲端核對中...';
+            btnVerify.disabled = true;
+
+            try {
+                if (!dbId) {
+                    throw new Error("二維碼無效：缺乏代碼，請通知寫字樓重新產生");
+                }
+
+                // 呼叫智慧讀取功能
+                const cloudData = await window.smartLoad(dbId);
+                
+                const targetPO = (cloudData.pos || []).find(p => p.poNo === searchPO);
+
+                if (!targetPO) {
+                    window.showDriverResult('error', '查無此單號', `找不到單號: <span class="font-mono text-lg">${searchPO}</span>。<br>請確認是否正確，或今日未獲安排。`);
+                    return;
+                }
+
+                const poHour = window.getPoHour(targetPO.timeVal);
+                const currentHour = new Date().getHours();
+                
+                // <= 12 為上午單
+                const isPoAm = poHour <= 12;
+                const isNowAm = currentHour < 12;
+                const displayTime = window.formatTimeVal(targetPO.timeVal);
+
+                if (isPoAm !== isNowAm) {
+                    window.showDriverResult('warning', '時段不符', `您的預約是 <b>${isPoAm ? '上午' : '下午'} (${displayTime})</b>。<br>請根據預約時段前來，目前暫不能取籌卸貨。`, searchPO, displayTime);
+                } else {
+                    const authCode = isPoAm ? cloudData.amCode : cloudData.pmCode;
+                    window.showDriverResult('success', '驗證通過', '請至實體排隊機輸入下方密碼取籌', searchPO, `${displayTime} (${isPoAm?'上午':'下午'})`, authCode);
+                }
+            } catch(e) {
+                console.error(e);
+                window.showDriverResult('error', '連線異常', `核對失敗。<br>原因: ${e.message}`);
+            } finally {
+                btnVerify.innerHTML = origHtml; 
+                btnVerify.disabled = false;
+            }
+        };
+
+        // 啟動模式判斷
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('mode') === 'driver') { 
+            window.switchMode('driver'); 
+        } else { 
+            window.switchMode('admin'); 
+        }
+    </script>
+</body>
+</html>
